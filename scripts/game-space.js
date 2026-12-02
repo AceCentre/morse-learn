@@ -650,12 +650,15 @@ class GameSpace {
 
       } else {
         // Got a letter wrong
-        incrementWrongCount(letter);
+        // Only the first mistake on a letter counts; letters typed ahead after a typo shouldn't pile on.
+        const firstMistake = this.mistakeCount === 0;
+        if (firstMistake) {
+          incrementWrongCount(letter);
+          this.letterScoreDict[letter] -= 1;
+        }
 
         this.mistakeCount++;
         this.consecutiveCorrect = 0;
-
-        this.letterScoreDict[letter] -= 1;
         word.shake(word.currentLetterIndex);
 
         const wrongSound = this.game.have_speech_assistive ? this.playWrong() : null;
