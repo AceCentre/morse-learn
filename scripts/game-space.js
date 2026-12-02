@@ -603,9 +603,8 @@ class GameSpace {
         if (this.letterScoreDict[letter] > config.app.LEARNED_THRESHOLD + 2) {
           this.letterScoreDict[letter] = config.app.LEARNED_THRESHOLD + 2;
         }
-        if (this.game.have_speech_assistive) {
-          await this.playCorrect();
-        }
+        // Start the sound now but wait for it only after input is open, so a faster answer can cut it off.
+        const correctSound = this.game.have_speech_assistive ? this.playCorrect() : null;
 
         // next
         if (word.currentLetterIndex >= word.myLetters.length) {
@@ -626,9 +625,6 @@ class GameSpace {
 
         this.slideLetters();
 
-        // We can accept the input before we give the hint
-        this.inputReady = true;
-
         this.parent.header.updateProgressLights(
           this.letterScoreDict,
           theLetterIndex
@@ -637,6 +633,13 @@ class GameSpace {
         // Check if all letters have been learned after updating progress
         if (this.checkAllLettersLearned()) {
           return; // Exit if we've transitioned to the congratulations screen
+        }
+
+        // We can accept the input before we give the hint
+        this.inputReady = true;
+        if (correctSound) {
+          await correctSound;
+          if (isStale()) return;
         }
 
         await this.playLetter(letter);
@@ -655,9 +658,7 @@ class GameSpace {
         this.letterScoreDict[letter] -= 1;
         word.shake(word.currentLetterIndex);
 
-        if (this.game.have_speech_assistive) {
-          await this.playWrong();
-        }
+        const wrongSound = this.game.have_speech_assistive ? this.playWrong() : null;
 
         this.parent.header.updateProgressLights(this.letterScoreDict, letter);
 
@@ -667,6 +668,10 @@ class GameSpace {
 
         // Accept new input immediately and let hints continue asynchronously.
         this.inputReady = true;
+        if (wrongSound) {
+          await wrongSound;
+          if (isStale()) return;
+        }
 
         word.setStyle(word.currentLetterIndex);
         await this.playLetter(letter);
