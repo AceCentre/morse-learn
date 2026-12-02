@@ -33,6 +33,7 @@ class GameSpace {
     this.mistakeCount = 0;
     this.consecutiveCorrect = 0;
     this.inputReady = true;
+    this.answerId = 0; // bumped per answer so hints/audio from older answers stop
     this.slides = []; // running slide tweens: [tween, target, finalX]
     this.game = game;
     this.gameSpaceGroup = this.game.add.group();
@@ -331,13 +332,16 @@ class GameSpace {
         // Set the style for the current letter
         word.setStyle(0);
 
+        const id = this.answerId;
+        const isStale = () => id !== this.answerId;
+
         // Play the letter sound
         await this.playLetter(letter);
 
         // Show hint if needed
-        if (this.letterScoreDict && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
-          await word.showHint();
-          await this.playHints(word.getCurrentLetter());
+        if (!isStale() && this.letterScoreDict && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
+          await word.showHint(isStale);
+          await this.playHints(word.getCurrentLetter(), 0, isStale);
         }
       } catch (error) {
         console.error('Error animating first word:', error);
@@ -571,6 +575,9 @@ class GameSpace {
       return;
     }
     this.inputReady = false;
+    const id = ++this.answerId;
+    const isStale = () => id !== this.answerId;
+    this.game.customSoundManager.stopAll();
     try {
       let word = this.currentWords[this.currentWordIndex];
       let letter = word.myLetters[word.currentLetterIndex];
@@ -633,9 +640,9 @@ class GameSpace {
         }
 
         await this.playLetter(letter);
-        if (this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
-          await word.showHint();
-          await this.playHints(word.getCurrentLetter());
+        if (!isStale() && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
+          await word.showHint(isStale);
+          await this.playHints(word.getCurrentLetter(), 0, isStale);
         }
 
       } else {
@@ -661,15 +668,17 @@ class GameSpace {
         // Accept new input immediately and let hints continue asynchronously.
         this.inputReady = true;
 
-        await word.setStyle(word.currentLetterIndex);
+        word.setStyle(word.currentLetterIndex);
         await this.playLetter(letter);
-        await word.showHint();
-        await this.playHints(word.getCurrentLetter(), this.mistakeCount);
+        if (isStale()) return;
+        await word.showHint(isStale);
+        await this.playHints(word.getCurrentLetter(), this.mistakeCount, isStale);
       }
     } catch (error) {
       console.error('Error in checkMatch:', error);
     } finally {
-      this.inputReady = true;
+      // A newer answer owns the input lock now; don't release it from here.
+      if (!isStale()) this.inputReady = true;
     }
   }
 
@@ -682,16 +691,17 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playHints(letter, attempts = 0) {
+  async playHints(letter, attempts = 0, isStale = () => false) {
+    if (isStale()) return;
     if (attempts % 4 === 0) {
-      await this.playMorse(letter);
-      await this.playLetterSoundAlike(letter);
+      await this.playMorse(letter, isStale);
+      await this.playLetterSoundAlike(letter, isStale);
     } else if (attempts % 4 === 1) {
       // No audio hint.
     } else if (attempts % 4 === 2) {
-      await this.playMorse(letter);
+      await this.playMorse(letter, isStale);
     } else if (attempts % 4 === 3) {
-      await this.playLetterSoundAlike(letter);
+      await this.playLetterSoundAlike(letter, isStale);
     }
   }
 
@@ -726,10 +736,11 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playLetterSoundAlike(letter) {
+  async playLetterSoundAlike(letter, isStale = () => false) {
     let name = this.parent.course.getLetterName(letter.letter);
     if (this.game.have_speech_assistive) {
       await delay(300);
+      if (isStale()) return;
       const soundName = "soundalike-letter-" + name;
       this.game.customSoundManager.playSound(soundName)
       let timeout = this.game.customSoundManager.soundDuration(soundName)
@@ -744,11 +755,12 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playMorse(letter) {
+  async playMorse(letter, isStale = () => false) {
     if (!this.game.have_audio) {
       return;
     }
     for (let i = 0; i < letter.morse.length; i++) {
+      if (isStale()) return;
       let tmp;
       if (letter.morse[i] === "\u002D") {
         tmp = {

@@ -291,9 +291,10 @@ class Word {
     pill.pivot.x = 0;
   }
 
-  async showHint() {
+  async showHint(isStale = () => false) {
     if (this.hints.length !== 0) {
       await delay(config.animations.SLIDE_END_DELAY + 400);
+      if (isStale()) return;
       console.log('showHint - visual cues enabled:', this.game.have_visual_cues);
 
       // Get the current letter
@@ -324,6 +325,7 @@ class Word {
 
         // Add a small delay to ensure texture is loaded before showing
         await delay(50);
+        if (isStale()) return;
 
         // Position the hint image directly under the current letter
         // Make sure the x position exactly matches the letter for proper alignment
