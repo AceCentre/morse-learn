@@ -43,7 +43,6 @@ class MorseBoard {
         189, // -
         173, // -
         75, // k
-        13, // enter
       ],
       dashSoundPath: "../assets/sounds/dash.mp3",
       dotKeyMap: [
@@ -51,7 +50,8 @@ class MorseBoard {
         74, // j
       ],
       commitKeyMap: [
-        32 // space
+        32, // space
+        13, // enter
       ],
       deleteKeyMap: [
         8, // backspace
@@ -204,7 +204,7 @@ class MorseBoard {
     } else if (this.config.dashKeyMap.indexOf(code) > -1) {
       e.preventDefault();
       this.dashButton.click();
-    } else if (this.config.commitKeyMap.indexOf(code) > -1) { // Space key for immediate commit
+    } else if (this.config.commitKeyMap.indexOf(code) > -1) { // Space/Enter for immediate commit
       e.preventDefault();
       this.commitCurrentSequence();
     } else if (this.config.deleteKeyMap.indexOf(code) > -1) { // Delete key for deleting last symbol
@@ -551,7 +551,7 @@ class MorseBoard {
       const oneSwitchKey = String.fromCharCode(this.config.oneSwitchKeyMap[0]);
       keyboardHint.innerHTML = `
         <span>${oneSwitchKey} key: Short press for dot, long press for dash</span>
-        <span>Commit: Space</span>
+        <span>Commit: Space or Enter</span>
         <span>Delete: Backspace, Delete or I</span>
       `;
     } else {
@@ -559,7 +559,7 @@ class MorseBoard {
       keyboardHint.innerHTML = `
         <span>Dot: J or .</span>
         <span>Dash: K or -</span>
-        <span>Commit: Space</span>
+        <span>Commit: Space or Enter</span>
         <span>Delete: Backspace, Delete or I</span>
       `;
     }
