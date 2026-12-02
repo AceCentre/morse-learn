@@ -271,22 +271,30 @@ class Word {
   }
 
   shake(index) {
-    this.game.add.tween(this.letterObjects[index]).to({ x: this.letterObjects[index].x - 20 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
-      this.game.add.tween(this.letterObjects[index]).to({ x: this.letterObjects[index].x + 40 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
-        this.game.add.tween(this.letterObjects[index]).to({ x: this.letterObjects[index].x - 20 }, 100, Phaser.Easing.Bounce.In, true);
-      });
-    });
-
-    this.game.add.tween(this.pills[index]).to({ x: this.pills[index].x - 20 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
-      this.game.add.tween(this.pills[index]).to({ x: this.pills[index].x + 40 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
-        this.game.add.tween(this.pills[index]).to({ x: this.pills[index].x - 20 }, 100, Phaser.Easing.Bounce.In, true);
+    // Shake via pivot so it never fights the x tweens that slide letters along.
+    [this.letterObjects[index].pivot, this.pills[index].pivot].forEach((pivot) => {
+      this.game.add.tween(pivot).to({ x: 20 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
+        this.game.add.tween(pivot).to({ x: -20 }, 100, Phaser.Easing.Bounce.In, true).onComplete.add(() => {
+          this.game.add.tween(pivot).to({ x: 0 }, 100, Phaser.Easing.Bounce.In, true);
+        });
       });
     });
   }
 
-  async showHint() {
+  // Drop tweens left over from earlier answers (late push-up, pill re-grow, shake, hint fade-in).
+  settle(i) {
+    const letter = this.letterObjects[i];
+    const pill = this.pills[i];
+    const hint = this.hints[i];
+    this.game.tweens.removeFrom([letter, letter.pivot, pill, pill.pivot, pill.scale, hint.image, hint.text, hint.underline]);
+    letter.pivot.x = 0;
+    pill.pivot.x = 0;
+  }
+
+  async showHint(isStale = () => false) {
     if (this.hints.length !== 0) {
       await delay(config.animations.SLIDE_END_DELAY + 400);
+      if (isStale()) return;
       console.log('showHint - visual cues enabled:', this.game.have_visual_cues);
 
       // Get the current letter
@@ -317,6 +325,7 @@ class Word {
 
         // Add a small delay to ensure texture is loaded before showing
         await delay(50);
+        if (isStale()) return;
 
         // Position the hint image directly under the current letter
         // Make sure the x position exactly matches the letter for proper alignment

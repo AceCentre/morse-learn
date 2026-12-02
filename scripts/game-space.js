@@ -33,6 +33,8 @@ class GameSpace {
     this.mistakeCount = 0;
     this.consecutiveCorrect = 0;
     this.inputReady = true;
+    this.answerId = 0; // bumped per answer so hints/audio from older answers stop
+    this.slides = []; // running slide tweens: [tween, target, finalX]
     this.game = game;
     this.gameSpaceGroup = this.game.add.group();
 
@@ -330,13 +332,16 @@ class GameSpace {
         // Set the style for the current letter
         word.setStyle(0);
 
+        const id = this.answerId;
+        const isStale = () => id !== this.answerId;
+
         // Play the letter sound
         await this.playLetter(letter);
 
         // Show hint if needed
-        if (this.letterScoreDict && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
-          await word.showHint();
-          await this.playHints(word.getCurrentLetter());
+        if (!isStale() && this.letterScoreDict && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
+          await word.showHint(isStale);
+          await this.playHints(word.getCurrentLetter(), 0, isStale);
         }
       } catch (error) {
         console.error('Error animating first word:', error);
@@ -543,11 +548,36 @@ class GameSpace {
     return false;
   }
 
+  // Jump any running slide to its end so a fast answer starts from final positions.
+  finishSlides() {
+    this.slides.forEach(([tween, target, x]) => {
+      tween.stop();
+      target.x = x;
+    });
+    this.slides = [];
+  }
+
+  slideTo(target, x) {
+    const tween = this.game.add
+      .tween(target)
+      .to(
+        { x },
+        config.animations.SLIDE_TRANSITION,
+        Phaser.Easing.Exponential.Out,
+        true,
+        config.animations.SLIDE_END_DELAY
+      );
+    this.slides.push([tween, target, x]);
+  }
+
   async checkMatch(typedLetter) {
     if (!this.inputReady) {
       return;
     }
     this.inputReady = false;
+    const id = ++this.answerId;
+    const isStale = () => id !== this.answerId;
+    this.game.customSoundManager.stopAll();
     try {
       let word = this.currentWords[this.currentWordIndex];
       let letter = word.myLetters[word.currentLetterIndex];
@@ -559,6 +589,8 @@ class GameSpace {
         this.mistakeCount = 0;
         this.consecutiveCorrect++;
 
+        this.finishSlides();
+        word.settle(word.currentLetterIndex);
         this.game.add
           .tween(word.pills[word.currentLetterIndex].scale)
           .to({ x: 0, y: 0 }, 500, Phaser.Easing.Back.In, true);
@@ -571,9 +603,8 @@ class GameSpace {
         if (this.letterScoreDict[letter] > config.app.LEARNED_THRESHOLD + 2) {
           this.letterScoreDict[letter] = config.app.LEARNED_THRESHOLD + 2;
         }
-        if (this.game.have_speech_assistive) {
-          await this.playCorrect();
-        }
+        // Start the sound now but wait for it only after input is open, so a faster answer can cut it off.
+        const correctSound = this.game.have_speech_assistive ? this.playCorrect() : null;
 
         // next
         if (word.currentLetterIndex >= word.myLetters.length) {
@@ -594,9 +625,6 @@ class GameSpace {
 
         this.slideLetters();
 
-        // We can accept the input before we give the hint
-        this.inputReady = true;
-
         this.parent.header.updateProgressLights(
           this.letterScoreDict,
           theLetterIndex
@@ -607,25 +635,33 @@ class GameSpace {
           return; // Exit if we've transitioned to the congratulations screen
         }
 
+        // We can accept the input before we give the hint
+        this.inputReady = true;
+        if (correctSound) {
+          await correctSound;
+          if (isStale()) return;
+        }
+
         await this.playLetter(letter);
-        if (this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
-          await word.showHint();
-          await this.playHints(word.getCurrentLetter());
+        if (!isStale() && this.letterScoreDict[letter] < config.app.LEARNED_THRESHOLD) {
+          await word.showHint(isStale);
+          await this.playHints(word.getCurrentLetter(), 0, isStale);
         }
 
       } else {
         // Got a letter wrong
-        incrementWrongCount(letter);
+        // Only the first mistake on a letter counts; letters typed ahead after a typo shouldn't pile on.
+        const firstMistake = this.mistakeCount === 0;
+        if (firstMistake) {
+          incrementWrongCount(letter);
+          this.letterScoreDict[letter] -= 1;
+        }
 
         this.mistakeCount++;
         this.consecutiveCorrect = 0;
-
-        this.letterScoreDict[letter] -= 1;
         word.shake(word.currentLetterIndex);
 
-        if (this.game.have_speech_assistive) {
-          await this.playWrong();
-        }
+        const wrongSound = this.game.have_speech_assistive ? this.playWrong() : null;
 
         this.parent.header.updateProgressLights(this.letterScoreDict, letter);
 
@@ -635,16 +671,22 @@ class GameSpace {
 
         // Accept new input immediately and let hints continue asynchronously.
         this.inputReady = true;
+        if (wrongSound) {
+          await wrongSound;
+          if (isStale()) return;
+        }
 
-        await word.setStyle(word.currentLetterIndex);
+        word.setStyle(word.currentLetterIndex);
         await this.playLetter(letter);
-        await word.showHint();
-        await this.playHints(word.getCurrentLetter(), this.mistakeCount);
+        if (isStale()) return;
+        await word.showHint(isStale);
+        await this.playHints(word.getCurrentLetter(), this.mistakeCount, isStale);
       }
     } catch (error) {
       console.error('Error in checkMatch:', error);
     } finally {
-      this.inputReady = true;
+      // A newer answer owns the input lock now; don't release it from here.
+      if (!isStale()) this.inputReady = true;
     }
   }
 
@@ -657,16 +699,17 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playHints(letter, attempts = 0) {
+  async playHints(letter, attempts = 0, isStale = () => false) {
+    if (isStale()) return;
     if (attempts % 4 === 0) {
-      await this.playMorse(letter);
-      await this.playLetterSoundAlike(letter);
+      await this.playMorse(letter, isStale);
+      await this.playLetterSoundAlike(letter, isStale);
     } else if (attempts % 4 === 1) {
       // No audio hint.
     } else if (attempts % 4 === 2) {
-      await this.playMorse(letter);
+      await this.playMorse(letter, isStale);
     } else if (attempts % 4 === 3) {
-      await this.playLetterSoundAlike(letter);
+      await this.playLetterSoundAlike(letter, isStale);
     }
   }
 
@@ -701,10 +744,11 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playLetterSoundAlike(letter) {
+  async playLetterSoundAlike(letter, isStale = () => false) {
     let name = this.parent.course.getLetterName(letter.letter);
     if (this.game.have_speech_assistive) {
       await delay(300);
+      if (isStale()) return;
       const soundName = "soundalike-letter-" + name;
       this.game.customSoundManager.playSound(soundName)
       let timeout = this.game.customSoundManager.soundDuration(soundName)
@@ -719,11 +763,12 @@ class GameSpace {
    *
    * @returns {Promise<void>}
    */
-  async playMorse(letter) {
+  async playMorse(letter, isStale = () => false) {
     if (!this.game.have_audio) {
       return;
     }
     for (let i = 0; i < letter.morse.length; i++) {
+      if (isStale()) return;
       let tmp;
       if (letter.morse[i] === "\u002D") {
         tmp = {
@@ -768,15 +813,7 @@ class GameSpace {
           const pill = this.currentWords[w].pills[l];
           const pillX = pill.position.x;
 
-          this.game.add
-            .tween(letter)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(letter, letterX - distBetweenTargetAndNextLetter);
           // Update the hint text to stay aligned with the letter
           // First update the y position to be below the visual cue
           const textHintOffset = config.hints.hintOffset || 120;
@@ -794,27 +831,11 @@ class GameSpace {
 
           hint.text.position.y = textY;
 
-          this.game.add
-            .tween(hint.text)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(hint.text, letterX - distBetweenTargetAndNextLetter);
 
           // Also update the hint image position to match the letter exactly
           // This ensures the hint image stays centered under the letter during animation
-          this.game.add
-            .tween(hint.image)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(hint.image, letterX - distBetweenTargetAndNextLetter);
 
           // Update the underline position to match the letter
           // This ensures the morse code indicator stays aligned with the letter
@@ -890,26 +911,10 @@ class GameSpace {
 
             hint.underline.endFill();
           }
-          this.game.add
-            .tween(pill)
-            .to(
-              { x: pillX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(pill, pillX - distBetweenTargetAndNextLetter);
         }
 
-        this.game.add
-          .tween(bg)
-          .to(
-            { x: bgX - distBetweenTargetAndNextLetter },
-            config.animations.SLIDE_TRANSITION,
-            Phaser.Easing.Exponential.Out,
-            true,
-            config.animations.SLIDE_END_DELAY
-          );
+        this.slideTo(bg, bgX - distBetweenTargetAndNextLetter);
       }
 
       // Set video as watched if user passes first word

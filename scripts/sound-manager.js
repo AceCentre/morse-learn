@@ -3,6 +3,7 @@ const { Howl } = require('howler');
 class SoundManager {
   constructor() {
     this.sounds = {};
+    this.pendingPlays = new Set(); // delayed play() calls that stopAll must cancel
   }
 
   createSound(name, path) {
@@ -32,7 +33,8 @@ class SoundManager {
         this.sounds[name].stop();
 
         // Add a longer delay before playing to avoid interruption issues
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          this.pendingPlays.delete(timer);
           try {
             // Create a new instance of the sound with error handling
             const sound = this.sounds[name].play();
@@ -50,6 +52,7 @@ class SoundManager {
             console.warn(`Error playing sound ${name} after delay:`, playError);
           }
         }, 100); // Increased delay to 100ms
+        this.pendingPlays.add(timer);
 
         return true;
       } else {
@@ -69,6 +72,12 @@ class SoundManager {
 
     const duration = this.sounds[name].duration();
     return Number.isFinite(duration) ? duration : 0;
+  }
+
+  stopAll() {
+    this.pendingPlays.forEach(clearTimeout);
+    this.pendingPlays.clear();
+    Object.values(this.sounds).forEach((sound) => sound.stop());
   }
 
   stopSound(name) {
