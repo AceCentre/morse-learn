@@ -33,6 +33,7 @@ class GameSpace {
     this.mistakeCount = 0;
     this.consecutiveCorrect = 0;
     this.inputReady = true;
+    this.slides = []; // running slide tweens: [tween, target, finalX]
     this.game = game;
     this.gameSpaceGroup = this.game.add.group();
 
@@ -543,6 +544,28 @@ class GameSpace {
     return false;
   }
 
+  // Jump any running slide to its end so a fast answer starts from final positions.
+  finishSlides() {
+    this.slides.forEach(([tween, target, x]) => {
+      tween.stop();
+      target.x = x;
+    });
+    this.slides = [];
+  }
+
+  slideTo(target, x) {
+    const tween = this.game.add
+      .tween(target)
+      .to(
+        { x },
+        config.animations.SLIDE_TRANSITION,
+        Phaser.Easing.Exponential.Out,
+        true,
+        config.animations.SLIDE_END_DELAY
+      );
+    this.slides.push([tween, target, x]);
+  }
+
   async checkMatch(typedLetter) {
     if (!this.inputReady) {
       return;
@@ -559,6 +582,8 @@ class GameSpace {
         this.mistakeCount = 0;
         this.consecutiveCorrect++;
 
+        this.finishSlides();
+        word.settle(word.currentLetterIndex);
         this.game.add
           .tween(word.pills[word.currentLetterIndex].scale)
           .to({ x: 0, y: 0 }, 500, Phaser.Easing.Back.In, true);
@@ -768,15 +793,7 @@ class GameSpace {
           const pill = this.currentWords[w].pills[l];
           const pillX = pill.position.x;
 
-          this.game.add
-            .tween(letter)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(letter, letterX - distBetweenTargetAndNextLetter);
           // Update the hint text to stay aligned with the letter
           // First update the y position to be below the visual cue
           const textHintOffset = config.hints.hintOffset || 120;
@@ -794,27 +811,11 @@ class GameSpace {
 
           hint.text.position.y = textY;
 
-          this.game.add
-            .tween(hint.text)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(hint.text, letterX - distBetweenTargetAndNextLetter);
 
           // Also update the hint image position to match the letter exactly
           // This ensures the hint image stays centered under the letter during animation
-          this.game.add
-            .tween(hint.image)
-            .to(
-              { x: letterX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(hint.image, letterX - distBetweenTargetAndNextLetter);
 
           // Update the underline position to match the letter
           // This ensures the morse code indicator stays aligned with the letter
@@ -890,26 +891,10 @@ class GameSpace {
 
             hint.underline.endFill();
           }
-          this.game.add
-            .tween(pill)
-            .to(
-              { x: pillX - distBetweenTargetAndNextLetter },
-              config.animations.SLIDE_TRANSITION,
-              Phaser.Easing.Exponential.Out,
-              true,
-              config.animations.SLIDE_END_DELAY
-            );
+          this.slideTo(pill, pillX - distBetweenTargetAndNextLetter);
         }
 
-        this.game.add
-          .tween(bg)
-          .to(
-            { x: bgX - distBetweenTargetAndNextLetter },
-            config.animations.SLIDE_TRANSITION,
-            Phaser.Easing.Exponential.Out,
-            true,
-            config.animations.SLIDE_END_DELAY
-          );
+        this.slideTo(bg, bgX - distBetweenTargetAndNextLetter);
       }
 
       // Set video as watched if user passes first word
